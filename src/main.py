@@ -3,6 +3,8 @@ import json
 import os
 import sys
 import pygame
+import threading
+import time
 from deteccion_laser import detectar_laser
 from sonidos import cargar_sonido, reproducir
 
@@ -37,6 +39,29 @@ canal_plato = pygame.mixer.Channel(20)
 canal_fx = pygame.mixer.Channel(22)    
 canal_scratch = pygame.mixer.Channel(21) 
 
+grabando = False
+reproduciendo = False
+pista_grabada = []
+tiempo_inicio_grabacion = 0
+
+def hilo_reproduccion():
+    global reproduciendo
+    reproduciendo = True
+    tiempo_inicio_play = time.time()
+    
+    for tiempo_nota, zona_nota, sonido_nota in pista_grabada:
+        if not reproduciendo:
+            break 
+        
+        while (time.time() - tiempo_inicio_play) < tiempo_nota:
+            if not reproduciendo: break
+            time.sleep(0.01) 
+            
+        if reproduciendo:
+            sonido_nota.play()
+            
+    reproduciendo = False
+
 cap = cv2.VideoCapture(1) 
 cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640) 
 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
@@ -45,14 +70,10 @@ cap.set(cv2.CAP_PROP_EXPOSURE, -6)
 
 cv2.namedWindow("Mesa Musical")
 cv2.setMouseCallback("Mesa Musical", eventos_mouse)
-
-# --- EL SALVADOR DEL AUDIO: EL RELOJ (CLOCK) ---
 clock = pygame.time.Clock()
 
 while True:
-    # Limitamos a 30 FPS. Esto evita que el audio se sature.
     clock.tick(30) 
-
     ret, frame = cap.read()
     if not ret: break
 
@@ -70,6 +91,7 @@ while True:
                 break
 
         if zona_actual != -1 and zona_actual != zona_anterior:
+            
             if canal_actual is not None and zona_anterior < 5 and banco_actual == "B":
                 canal_actual.fadeout(400)
 
@@ -80,48 +102,87 @@ while True:
             else:
                 canal_fijo.stop()
 
+            # --- INSTRUMENTOS ---
             if zona_actual < 10: 
                 if banco_actual == "A": canal_fijo.set_volume(1.0) 
                 else: canal_fijo.set_volume(0.8) 
                 canal_fijo.play(sonidos_actuales[zona_actual])
                 canal_actual = canal_fijo
+                
+                if grabando:
+                    tiempo_actual = time.time() - tiempo_inicio_grabacion
+                    pista_grabada.append((tiempo_actual, zona_actual, sonidos_actuales[zona_actual]))
+                    print(f"Grabado: Nota {zona_actual} en segundo {tiempo_actual:.2f}")
+
+            # --- CONTROLES ---
             elif zona_actual == 10: 
                 banco_actual = "A"; sonidos_actuales = sonidos_bancoA
+                print("🔀 CAMBIADO A BANCO A")
                 canal_fijo.play(sonidos_controles[0]); canal_actual = canal_fijo
             elif zona_actual == 11: 
                 banco_actual = "B"; sonidos_actuales = sonidos_bancoB
+                print("🔀 CAMBIADO A BANCO B")
                 canal_fijo.play(sonidos_controles[0]); canal_actual = canal_fijo
-            elif zona_actual == 12: 
+            
+            elif zona_actual == 12: # REC
+                grabando = True
+                tiempo_inicio_grabacion = time.time()
+                print("🔴 GRABANDO...")
                 canal_fijo.play(sonidos_controles[0]); canal_actual = canal_fijo
-            elif zona_actual == 13: 
+                
+            elif zona_actual == 13: # PLAY
+                if len(pista_grabada) > 0 and not reproduciendo:
+                    print("▶️ REPRODUCIENDO PISTA...")
+                    hilo = threading.Thread(target=hilo_reproduccion)
+                    hilo.daemon = True
+                    hilo.start()
+                elif len(pista_grabada) == 0:
+                    print("La pista está vacía.")
                 canal_fijo.play(sonidos_controles[3]); canal_actual = canal_fijo
-            elif zona_actual == 14: 
+                
+            elif zona_actual == 14: # STOP
+                grabando = False
+                reproduciendo = False
+                print("⏹️ DETENIDO.")
                 canal_fijo.play(sonidos_controles[1]); canal_actual = canal_fijo
-            elif zona_actual == 15: 
+                
+            elif zona_actual == 15: # DEL
+                grabando = False
+                reproduciendo = False
+                pista_grabada = [] 
+                print("🗑️ PISTA BORRADA.")
                 canal_fijo.play(sonidos_controles[2]); canal_actual = canal_fijo
+                
+            # --- PLATO ---
             elif zona_actual == 16: 
                 canal_plato.set_volume(0.5) 
                 canal_plato.play(sonidos_plato[3], loops=-1) 
                 canal_fx.set_volume(0.3) 
                 canal_fx.play(sonidos_plato[1]) 
                 plato_activo = True
-                print("Vinilo ON + Riser")
+                
+                # --- NUEVO: GRABAR EL PLATO ---
+                if grabando:
+                    tiempo_actual = time.time() - tiempo_inicio_grabacion
+                    pista_grabada.append((tiempo_actual, zona_actual, sonidos_plato[3]))
+                    print(f"Grabado: Plato DJ en segundo {tiempo_actual:.2f}")
 
-        # --- LÓGICA DEL SCRATCH SIN BLOQUEOS ---
+        # --- LÓGICA DE SCRATCH Y SALIDA ---
         if zona_actual == 16:
             velocidad = abs(cx - x_anterior)
-            
-            # Si la velocidad es buena y el canal está libre (no está sonando ya)
             if velocidad > 15 and not canal_scratch.get_busy(): 
                 canal_scratch.play(sonidos_plato[0]) 
-                print("🔥 ¡SCRATCH!")
-                
+                # --- NUEVO: GRABAR EL SCRATCH ---
+                if grabando:
+                    tiempo_actual = time.time() - tiempo_inicio_grabacion
+                    pista_grabada.append((tiempo_actual, 16, sonidos_plato[0]))
+                    print(f"Grabado: Scratch en segundo {tiempo_actual:.2f}")
+                    
         elif zona_actual == -1 and zona_anterior == 16 and plato_activo:
             canal_plato.stop()
             canal_fx.set_volume(0.15) 
             canal_fx.play(sonidos_plato[2]) 
             plato_activo = False
-            print("Vinilo OFF + Drop")
 
         if pos: x_anterior = cx
         zona_anterior = zona_actual
@@ -132,10 +193,15 @@ while True:
         elif i < 12: color = (0, 255, 0)    
         elif i < 16: color = (0, 255, 255)  
         else: color = (255, 0, 0)           
+
         grosor = 2 
         if i == zona_actual:
             color = (255, 255, 255) 
             grosor = 4              
+            
+        if grabando and i == 12:
+            color = (0, 0, 255) 
+
         cv2.rectangle(frame, (x, y), (x + w, y + h), color, grosor)
         cv2.putText(frame, str(i), (x, y - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
 

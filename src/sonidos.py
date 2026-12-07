@@ -1,7 +1,7 @@
 import pygame
 
 pygame.mixer.init()
-pygame.mixer.set_num_channels(32) # Subimos a 32 para tener un canal exclusivo por zona
+pygame.mixer.set_num_channels(64) # IMPORTANTE: 64 canales
 
 def cargar_sonido(ruta):
     return pygame.mixer.Sound(ruta)
