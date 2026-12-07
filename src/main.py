@@ -9,11 +9,14 @@ from deteccion_laser import detectar_laser
 from sonidos import cargar_sonido, reproducir
 
 mouse_x, mouse_y = 0, 0
+click_realizado = False # NUEVO: Para detectar el clic del botón
 
 def eventos_mouse(event, x, y, flags, param):
-    global mouse_x, mouse_y
+    global mouse_x, mouse_y, click_realizado
     if event == cv2.EVENT_MOUSEMOVE:
         mouse_x, mouse_y = x, y
+    elif event == cv2.EVENT_LBUTTONDOWN:
+        click_realizado = True # Detecta el clic
 
 if not os.path.exists("zonas.json"):
     os.system("python src/calibracion.py")
@@ -62,7 +65,7 @@ def hilo_reproduccion():
             
     reproduciendo = False
 
-cap = cv2.VideoCapture(1) 
+cap = cv2.VideoCapture(0) 
 cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640) 
 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)
@@ -72,15 +75,62 @@ cv2.namedWindow("Mesa Musical")
 cv2.setMouseCallback("Mesa Musical", eventos_mouse)
 clock = pygame.time.Clock()
 
+# --- PANTALLA DE INICIO PERFECTAMENTE CENTRADA ---
+ret, frame_inicio = cap.read()
+pantalla_inicio = True
+
+while pantalla_inicio:
+    overlay = frame_inicio.copy()
+    cv2.rectangle(overlay, (0, 0), (640, 480), (0, 0, 0), -1)
+    cv2.addWeighted(overlay, 0.7, frame_inicio, 0.3, 0, frame_inicio)
+    
+    # Calculamos el tamaño de los textos para centrarlos
+    text1 = "MESA MUSICAL INTERACTIVA"
+    (w1, h1), _ = cv2.getTextSize(text1, cv2.FONT_HERSHEY_SIMPLEX, 1, 3)
+    cv2.putText(frame_inicio, text1, ((640 - w1) // 2, 200), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 3)
+    
+    text2 = "Presiona ESPACIO para comenzar"
+    (w2, h2), _ = cv2.getTextSize(text2, cv2.FONT_HERSHEY_SIMPLEX, 0.8, 2)
+    cv2.putText(frame_inicio, text2, ((640 - w2) // 2, 260), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+    
+    text3 = "By Jaer & Tigers"
+    (w3, h3), _ = cv2.getTextSize(text3, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
+    cv2.putText(frame_inicio, text3, ((640 - w3) // 2, 320), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 255), 2)
+    
+    cv2.imshow("Mesa Musical", frame_inicio)
+    
+    if cv2.waitKey(1) & 0xFF == 32:
+        pantalla_inicio = False
+
+print("Mesa Musical iniciada.")
+
 while True:
     clock.tick(30) 
     ret, frame = cap.read()
     if not ret: break
 
+    # --- BOTÓN DE RECALIBRAR (Esquina superior izquierda) ---
+    cv2.rectangle(frame, (10, 10), (160, 40), (0, 255, 255), -1) # Fondo amarillo
+    cv2.putText(frame, "RECALIBRAR", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2)
+    
+    # Lógica de clic en el botón
+    if click_realizado:
+        if 10 < mouse_x < 160 and 10 < mouse_y < 40:
+            print("Abriendo calibración...")
+            cap.release()
+            cv2.destroyAllWindows()
+            os.system("python src/calibracion.py") # Ejecuta la calibración
+            with open("zonas.json", "r") as f: # Recarga las zonas nuevas
+                zonas = json.load(f)
+            cv2.namedWindow("Mesa Musical")
+            cv2.setMouseCallback("Mesa Musical", eventos_mouse)
+        click_realizado = False
+
     pos = (mouse_x, mouse_y)
     zona_actual = -1 
     
-    if pos:
+    # Ignorar la zona si el mouse está sobre el botón de recalibrar
+    if pos and not (10 < mouse_x < 160 and 10 < mouse_y < 40):
         cx, cy = pos
         cv2.circle(frame, (cx, cy), 10, (0, 255, 0), -1) 
         
@@ -161,18 +211,15 @@ while True:
                 canal_fx.play(sonidos_plato[1]) 
                 plato_activo = True
                 
-                # --- NUEVO: GRABAR EL PLATO ---
                 if grabando:
                     tiempo_actual = time.time() - tiempo_inicio_grabacion
                     pista_grabada.append((tiempo_actual, zona_actual, sonidos_plato[3]))
                     print(f"Grabado: Plato DJ en segundo {tiempo_actual:.2f}")
 
-        # --- LÓGICA DE SCRATCH Y SALIDA ---
         if zona_actual == 16:
             velocidad = abs(cx - x_anterior)
             if velocidad > 15 and not canal_scratch.get_busy(): 
                 canal_scratch.play(sonidos_plato[0]) 
-                # --- NUEVO: GRABAR EL SCRATCH ---
                 if grabando:
                     tiempo_actual = time.time() - tiempo_inicio_grabacion
                     pista_grabada.append((tiempo_actual, 16, sonidos_plato[0]))
@@ -187,6 +234,7 @@ while True:
         if pos: x_anterior = cx
         zona_anterior = zona_actual
 
+    # --- DIBUJO DE LAS ZONAS ---
     for i, (x, y, w, h) in enumerate(zonas):
         if i < 5: color = (255, 255, 0)    
         elif i < 10: color = (255, 0, 255)  
@@ -204,6 +252,12 @@ while True:
 
         cv2.rectangle(frame, (x, y), (x + w, y + h), color, grosor)
         cv2.putText(frame, str(i), (x, y - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
+
+    # --- INDICADORES DE ESTADO ---
+    if grabando:
+        cv2.putText(frame, "GRABANDO", (20, 80), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 3) # Lo bajé un poco para que no choque con el botón
+    elif reproduciendo:
+        cv2.putText(frame, "REPRODUCIENDO", (20, 80), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 3)
 
     cv2.imshow("Mesa Musical", frame)
     cv2.waitKey(1) 
