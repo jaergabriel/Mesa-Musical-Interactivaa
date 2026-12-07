@@ -55,8 +55,8 @@ El sistema está construido sobre una arquitectura modular en Python:
 ## 👨‍💻 Autoría y Créditos
 
 Desarrollado y diseñado por:
-*   **Jaer Gabriel Pimentel Mejía** - *Software Engineering & UI Design*
-*   **Tigers Joel Durán Rodríguez** - *Software Engineering & Computer Vision*
+*   **Jaer Gabriel Pimentel Mejía** - *Software Engineering & Computer Vision*
+*   **Tigers Joel Durán Rodríguez** - *Software Engineering & UI Design*
 
 ---
 *Este proyecto fue desarrollado como una demostración de integración entre visión por computadora, procesamiento de audio en tiempo real y diseño de experiencia de usuario.*
